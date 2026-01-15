@@ -1,30 +1,45 @@
-import { useEffect, useMemo } from "react";
-import { View, Text, Pressable, ScrollView, ActivityIndicator } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import {
+  View,
+  Text,
+  Pressable,
+  ScrollView,
+  ActivityIndicator,
+  StyleSheet,
+  useColorScheme,
+  RefreshControl,
+} from "react-native";
 import { router } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
+import { BlurView } from "expo-blur";
 
 import { useTeamStore } from "../../src/state/teamStore";
 import { useSettingsStore } from "../../src/state/settingsStore";
 import { getHomeSummary } from "../../src/data/api/sportsApi";
-import { formatLocalTime } from "../../src/utils/date";
 import { scheduleGameStartNotificationIfEnabled } from "../../src/services/notifications/notificationService";
+import { Colors, Spacing, BorderRadius, FontSize, ComponentSize } from "../../src/constants";
+import { ThemedView, ThemedText, DateChips, generateDateRange, SectionHeader, GameCard } from "../../src/components";
 
 export default function HomeScreen() {
+  const colorScheme = useColorScheme() ?? "light";
+  const colors = Colors[colorScheme];
+
   const selectedTeamId = useTeamStore((s) => s.selectedTeamId);
   const hydrateTeam = useTeamStore((s) => s.hydrate);
 
   const settings = useSettingsStore((s) => s.settings);
   const hydrateSettings = useSettingsStore((s) => s.hydrate);
 
-  // 初回起動で復元
+  const [selectedDate, setSelectedDate] = useState(new Date());
+  const dateChips = useMemo(() => generateDateRange(new Date(), 2), []);
+
   useEffect(() => {
     hydrateSettings();
     hydrateTeam();
   }, [hydrateSettings, hydrateTeam]);
 
-  // チーム未選択なら Onboardingへ
   useEffect(() => {
-    if (selectedTeamId === null) return; // hydrate前
+    if (selectedTeamId === null) return;
     if (!selectedTeamId) router.replace("/onboarding/team-select");
   }, [selectedTeamId]);
 
@@ -37,7 +52,6 @@ export default function HomeScreen() {
       if (!selectedTeamId) return null;
       const summary = await getHomeSummary(selectedTeamId);
 
-      // 通知（開始前）をスケジュール
       if (summary?.todayGame && settings.notifications.enabled) {
         await scheduleGameStartNotificationIfEnabled(summary.todayGame, settings);
       }
@@ -46,128 +60,277 @@ export default function HomeScreen() {
     },
   });
 
-  if (selectedTeamId === null) {
+  // Loading states
+  if (selectedTeamId === null || !selectedTeamId) {
     return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-        <ActivityIndicator />
-        <Text style={{ marginTop: 10 }}>Loading...</Text>
-      </View>
-    );
-  }
-
-  if (!selectedTeamId) {
-    return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center", padding: 16 }}>
-        <ActivityIndicator />
-        <Text style={{ marginTop: 10 }}>チーム選択へ移動中...</Text>
-      </View>
+      <ThemedView style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+        <ThemedText style={styles.loadingText}>
+          {selectedTeamId === null ? "読み込み中..." : "チーム選択へ移動中..."}
+        </ThemedText>
+      </ThemedView>
     );
   }
 
   if (isLoading) {
     return (
-      <View style={{ flex: 1, padding: 16, justifyContent: "center" }}>
-        <ActivityIndicator />
-        <Text style={{ marginTop: 10 }}>Loading home summary...</Text>
-      </View>
+      <ThemedView style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+        <ThemedText style={styles.loadingText}>データを取得中...</ThemedText>
+      </ThemedView>
     );
   }
 
   if (!data) {
     return (
-      <View style={{ flex: 1, padding: 16, justifyContent: "center" }}>
-        <Text>データが取得できませんでした。</Text>
-        <Pressable
-          style={{ marginTop: 12, padding: 12, backgroundColor: "#111", borderRadius: 10 }}
-          onPress={() => refetch()}
-        >
-          <Text style={{ color: "#fff", textAlign: "center" }}>再取得</Text>
+      <ThemedView style={styles.errorContainer}>
+        <ThemedText size="lg" weight="bold">データを取得できませんでした</ThemedText>
+        <Pressable style={styles.retryButton} onPress={() => refetch()}>
+          <Text style={styles.retryButtonText}>再取得</Text>
         </Pressable>
-      </View>
+      </ThemedView>
     );
   }
 
   const todayGame = data.todayGame;
 
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 14 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text style={{ fontSize: 22, fontWeight: "700" }}>今日のまとめ</Text>
-        <Pressable onPress={() => refetch()}>
-          <Text style={{ fontSize: 14 }}>{isFetching ? "更新中..." : "更新"}</Text>
-        </Pressable>
-      </View>
-
-      {/* 今日の試合 */}
-      <View style={{ padding: 14, borderWidth: 1, borderRadius: 12 }}>
-        <Text style={{ fontSize: 16, fontWeight: "700", marginBottom: 8 }}>今日の試合</Text>
-
-        {!todayGame ? (
-          <Text>今日は試合なし。次の試合をお楽しみに。</Text>
-        ) : (
-          <Pressable onPress={() => router.push(`/game/${todayGame.id}`)} style={{ gap: 6 }}>
-            <Text style={{ fontSize: 15 }}>
-              vs {todayGame.opponentName}（{todayGame.isHome ? "Home" : "Away"}）
-            </Text>
-            <Text>開始: {formatLocalTime(todayGame.startTimeUTC)}</Text>
-            <Text>状態: {todayGame.status}</Text>
-            {todayGame.score ? (
-              <Text style={{ fontWeight: "700" }}>
-                スコア: {todayGame.score.team} - {todayGame.score.opponent}
-              </Text>
-            ) : null}
-            <Text style={{ marginTop: 6, textDecorationLine: "underline" }}>
-              詳細を見る →
-            </Text>
-          </Pressable>
-        )}
-      </View>
-
-      {/* 今日のイベント */}
-      <View style={{ padding: 14, borderWidth: 1, borderRadius: 12 }}>
-        <Text style={{ fontSize: 16, fontWeight: "700", marginBottom: 8 }}>今日のイベント</Text>
-        {data.todayEvents.length === 0 ? (
-          <Text>イベントはありません。</Text>
-        ) : (
-          <View style={{ gap: 10 }}>
-            {data.todayEvents.map((ev) => (
-              <View key={ev.id} style={{ borderWidth: 1, padding: 10, borderRadius: 10 }}>
-                <Text style={{ fontWeight: "700" }}>{ev.title}</Text>
-                {ev.startTimeUTC ? <Text>{formatLocalTime(ev.startTimeUTC)}</Text> : null}
-                {ev.location ? <Text>{ev.location}</Text> : null}
-                {ev.url ? <Text style={{ opacity: 0.7 }}>{ev.url}</Text> : null}
-              </View>
-            ))}
+    <ThemedView style={styles.container}>
+      {/* Top App Bar */}
+      <View style={[styles.appBar, { backgroundColor: colors.surface + "cc", borderBottomColor: colors.border }]}>
+        <View style={styles.appBarContent}>
+          <View style={styles.appBarIcon}>
+            <Text style={{ fontSize: 24 }}>🏆</Text>
           </View>
-        )}
+          <ThemedText size="xl" weight="bold">ホーム</ThemedText>
+          <Pressable style={[styles.searchButton, { backgroundColor: colorScheme === "dark" ? "#374151" : "#f3f4f6" }]}>
+            <Text>🔍</Text>
+          </Pressable>
+        </View>
+
+        {/* Date Chips */}
+        <DateChips
+          dates={dateChips}
+          selectedDate={selectedDate}
+          onSelectDate={setSelectedDate}
+        />
       </View>
 
-      {/* 直近3試合 */}
-      <View style={{ padding: 14, borderWidth: 1, borderRadius: 12 }}>
-        <Text style={{ fontSize: 16, fontWeight: "700", marginBottom: 8 }}>最近の試合（3件）</Text>
-        <View style={{ gap: 10 }}>
+      {/* Main Content */}
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={isFetching}
+            onRefresh={refetch}
+            tintColor={Colors.primary}
+          />
+        }
+      >
+        {/* Today's Game Section */}
+        <SectionHeader
+          title="今日の試合"
+          icon="⚾"
+          badge={todayGame?.status === "live" ? "live" : undefined}
+        />
+
+        <View style={styles.cardContainer}>
+          {!todayGame ? (
+            <View style={[styles.emptyCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Text style={{ fontSize: 32, marginBottom: Spacing.sm }}>📅</Text>
+              <ThemedText variant="secondary">今日は試合がありません</ThemedText>
+              <ThemedText variant="muted" size="sm">次の試合をお楽しみに</ThemedText>
+            </View>
+          ) : (
+            <GameCard
+              homeTeam={{
+                name: todayGame.isHome ? "マイチーム" : todayGame.opponentName,
+                shortName: todayGame.isHome ? "MY" : "OP",
+                color: todayGame.isHome ? Colors.primary : "#6b7280",
+              }}
+              awayTeam={{
+                name: todayGame.isHome ? todayGame.opponentName : "マイチーム",
+                shortName: todayGame.isHome ? "OP" : "MY",
+                color: todayGame.isHome ? "#6b7280" : Colors.primary,
+              }}
+              homeScore={todayGame.score?.team}
+              awayScore={todayGame.score?.opponent}
+              status={todayGame.status === "live" ? "live" : todayGame.status === "finished" ? "finished" : "upcoming"}
+              statusText={todayGame.status === "live" ? "LIVE" : undefined}
+              venue="Stadium"
+              startTime={new Date(todayGame.startTimeUTC).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}
+              onPress={() => router.push(`/game/${todayGame.id}`)}
+            />
+          )}
+        </View>
+
+        {/* Events Section */}
+        <SectionHeader
+          title="今日のイベント"
+          icon="📣"
+          onSeeAll={() => {}}
+        />
+
+        <View style={styles.cardContainer}>
+          {data.todayEvents.length === 0 ? (
+            <View style={[styles.emptyCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Text style={{ fontSize: 32, marginBottom: Spacing.sm }}>🎉</Text>
+              <ThemedText variant="secondary">イベントはありません</ThemedText>
+            </View>
+          ) : (
+            <View style={styles.eventList}>
+              {data.todayEvents.map((ev) => (
+                <View
+                  key={ev.id}
+                  style={[styles.eventCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                >
+                  <View style={[styles.eventTypeBadge, { backgroundColor: Colors.primary + "15" }]}>
+                    <Text style={{ fontSize: 16 }}>
+                      {ev.type === "fan" ? "🎤" : ev.type === "goods" ? "🛍️" : "📌"}
+                    </Text>
+                  </View>
+                  <View style={styles.eventInfo}>
+                    <ThemedText weight="bold">{ev.title}</ThemedText>
+                    {ev.location && (
+                      <ThemedText variant="muted" size="sm">{ev.location}</ThemedText>
+                    )}
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+
+        {/* Recent Games Section */}
+        <SectionHeader
+          title="最近の試合"
+          icon="📊"
+          onSeeAll={() => router.push("/games")}
+        />
+
+        <View style={styles.cardContainer}>
           {data.recentGames.map((g) => (
-            <Pressable
+            <GameCard
               key={g.id}
+              homeTeam={{
+                name: g.isHome ? "マイチーム" : g.opponentName,
+                shortName: g.isHome ? "MY" : "OP",
+                color: g.isHome ? Colors.primary : "#6b7280",
+              }}
+              awayTeam={{
+                name: g.isHome ? g.opponentName : "マイチーム",
+                shortName: g.isHome ? "OP" : "MY",
+                color: g.isHome ? "#6b7280" : Colors.primary,
+              }}
+              homeScore={g.score?.team ?? 0}
+              awayScore={g.score?.opponent ?? 0}
+              status="finished"
+              venue="Stadium"
               onPress={() => router.push(`/game/${g.id}`)}
-              style={{ borderWidth: 1, padding: 10, borderRadius: 10 }}
-            >
-              <Text style={{ fontWeight: "700" }}>
-                vs {g.opponentName}（{g.isHome ? "Home" : "Away"}）
-              </Text>
-              <Text>{formatLocalTime(g.startTimeUTC)}</Text>
-              <Text>{g.score ? `${g.score.team} - ${g.score.opponent}` : "スコア未取得"}</Text>
-            </Pressable>
+            />
           ))}
         </View>
 
-        <Pressable
-          style={{ marginTop: 12, padding: 12, borderWidth: 1, borderRadius: 10 }}
-          onPress={() => router.push("/games")}
-        >
-          <Text style={{ textAlign: "center" }}>すべての結果を見る →</Text>
-        </Pressable>
-      </View>
-    </ScrollView>
+        {/* Bottom Padding */}
+        <View style={{ height: ComponentSize.tabBarHeight + Spacing.xl }} />
+      </ScrollView>
+    </ThemedView>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    gap: Spacing.md,
+  },
+  loadingText: {
+    marginTop: Spacing.md,
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: Spacing.xl,
+    gap: Spacing.lg,
+  },
+  retryButton: {
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.md,
+    backgroundColor: Colors.primary,
+    borderRadius: BorderRadius.md,
+  },
+  retryButtonText: {
+    color: "#fff",
+    fontWeight: "700",
+  },
+  appBar: {
+    paddingTop: 50,
+    borderBottomWidth: 1,
+  },
+  appBarContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: Spacing.lg,
+    paddingBottom: Spacing.sm,
+  },
+  appBarIcon: {
+    width: 48,
+    height: 48,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  searchButton: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: Spacing.xl,
+  },
+  cardContainer: {
+    paddingHorizontal: Spacing.lg,
+    gap: Spacing.md,
+  },
+  emptyCard: {
+    padding: Spacing.xl,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: Spacing.xs,
+  },
+  eventList: {
+    gap: Spacing.md,
+  },
+  eventCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: Spacing.lg,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    gap: Spacing.md,
+  },
+  eventTypeBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  eventInfo: {
+    flex: 1,
+    gap: Spacing.xs,
+  },
+});
